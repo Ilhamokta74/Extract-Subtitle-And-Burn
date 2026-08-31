@@ -39,6 +39,9 @@ OPSI
   --max-gap   Jeda maksimal (detik) antar kata sebelum dianggap baris baru
               (default: 0.5). Kalau ada jeda diam lebih lama dari ini, whisper
               akan memotong ke baris subtitle baru walau kata-per-kata masih pendek.
+  --words-per-line  Maksimal kata per baris TAMPILAN sebelum di-wrap ke baris
+              baru di bawahnya (default: 4). Jadi kalau satu subtitle punya
+              6 kata, otomatis jadi 2 baris (4 kata + 2 kata).
 
 CATATAN SOAL TIMING
 --------------------
@@ -130,19 +133,29 @@ def group_words_into_lines(all_words, max_words: int, max_gap: float):
     return lines
 
 
-def write_srt(all_words, srt_path: Path, max_words: int, max_gap: float):
+def wrap_text(text: str, words_per_line: int) -> str:
+    """Pecah teks jadi beberapa baris (dipisah newline) maksimal words_per_line
+    kata per baris. Contoh: 'halo apa kabar semua teman' (5 kata, max 4)
+    -> 'halo apa kabar semua\nteman'"""
+    words = text.split()
+    lines = [words[i:i + words_per_line] for i in range(0, len(words), words_per_line)]
+    return "\n".join(" ".join(line) for line in lines)
+
+
+def write_srt(all_words, srt_path: Path, max_words: int, max_gap: float, words_per_line: int):
     lines = group_words_into_lines(all_words, max_words, max_gap)
     with open(srt_path, "w", encoding="utf-8") as f:
         for i, line_words in enumerate(lines, start=1):
             start = format_timestamp(line_words[0].start)
             end = format_timestamp(line_words[-1].end)
             text = "".join(w.word for w in line_words).strip()
+            text = wrap_text(text, words_per_line)
             f.write(f"{i}\n{start} --> {end}\n{text}\n\n")
     return len(lines)
 
 
 def process_file(idx: int, total: int, model, file_path: Path, out_dir: Path, lang: str | None,
-                  tmp_dir: Path, max_words: int, max_gap: float):
+                  tmp_dir: Path, max_words: int, max_gap: float, words_per_line: int):
     print(f"\n[{idx}/{total}] {file_path.name}")
     start_time = time.time()
 
@@ -185,7 +198,7 @@ def process_file(idx: int, total: int, model, file_path: Path, out_dir: Path, la
             return
 
         srt_path = out_dir / (file_path.stem + ".srt")
-        n_lines = write_srt(all_words, srt_path, max_words, max_gap)
+        n_lines = write_srt(all_words, srt_path, max_words, max_gap, words_per_line)
         detected_lang = getattr(info, "language", lang or "?")
         elapsed = time.time() - start_time
         print(f"  ✓ Selesai dalam {elapsed:.1f} detik ({n_lines} baris, bahasa: {detected_lang}) → {srt_path.name}")
@@ -204,6 +217,7 @@ def main():
     parser.add_argument("--device", default="cpu", choices=["cpu", "cuda"], help="Device untuk inference (default: cpu)")
     parser.add_argument("--max-words", type=int, default=8, help="Maksimal kata per baris subtitle (default: 8)")
     parser.add_argument("--max-gap", type=float, default=0.5, help="Jeda maksimal antar kata (detik) sebelum ganti baris (default: 0.5)")
+    parser.add_argument("--words-per-line", type=int, default=5, help="Maksimal kata per baris tampilan sebelum wrap ke baris baru (default: 4)")
     args = parser.parse_args()
 
     lang = None if args.lang.lower() == "auto" else args.lang
@@ -245,7 +259,7 @@ def main():
         success, failed = 0, 0
         for i, f in enumerate(files, start=1):
             try:
-                process_file(i, len(files), model, f, out_dir, lang, tmp_dir, args.max_words, args.max_gap)
+                process_file(i, len(files), model, f, out_dir, lang, tmp_dir, args.max_words, args.max_gap, args.words_per_line)
                 success += 1
             except Exception as e:
                 print(f"  ✗ Gagal memproses {f.name}: {e}")
