@@ -34,11 +34,24 @@ OPSI
               untuk video singkat/pendek seperti 10 detik).
   --out       Folder output custom untuk file .srt (default: sama dengan folder video)
   --device    "cpu" atau "cuda" (kalau ada GPU Nvidia, pakai "cuda" jauh lebih cepat)
+  --max-words Maksimal kata per baris subtitle (default: 8). Makin kecil, subtitle
+              makin sering ganti baris tapi makin presisi nempel ke suara.
+  --max-gap   Jeda maksimal (detik) antar kata sebelum dianggap baris baru
+              (default: 0.5). Kalau ada jeda diam lebih lama dari ini, whisper
+              akan memotong ke baris subtitle baru walau kata-per-kata masih pendek.
+
+CATATAN SOAL TIMING
+--------------------
+Secara default script ini pakai timestamp PER-KATA (bukan per-kalimat), lalu
+menyusun ulang jadi baris subtitle berdasarkan jeda bicara asli. Ini jauh lebih
+presisi dibanding timestamp per-kalimat whisper yang biasanya "digelembungkan"
+(subtitle nongol lebih awal/lebih lama dari suara aslinya).
 
 CONTOH
 ------
   python generate_srt.py ./videos --lang id --model small
   python generate_srt.py ./videos --lang id --model medium --device cuda
+  python generate_srt.py ./videos --lang id --max-words 5 --max-gap 0.3
 """
 
 import argparse
@@ -93,16 +106,43 @@ def extract_audio(input_path: Path, tmp_dir: Path) -> Path:
     return audio_path
 
 
-def write_srt(segments, srt_path: Path):
+def group_words_into_lines(all_words, max_words: int, max_gap: float):
+    """
+    Susun ulang kata-kata (dengan timestamp masing-masing) jadi baris-baris
+    subtitle, dipecah setiap ada jeda diam > max_gap detik, atau kalau sudah
+    mencapai max_words kata. Ini yang bikin subtitle nempel presisi ke suara
+    asli (tidak "digelembungkan" seperti timestamp per-kalimat).
+    """
+    lines = []
+    current = []
+
+    for w in all_words:
+        if current:
+            gap = w.start - current[-1].end
+            if gap > max_gap or len(current) >= max_words:
+                lines.append(current)
+                current = []
+        current.append(w)
+
+    if current:
+        lines.append(current)
+
+    return lines
+
+
+def write_srt(all_words, srt_path: Path, max_words: int, max_gap: float):
+    lines = group_words_into_lines(all_words, max_words, max_gap)
     with open(srt_path, "w", encoding="utf-8") as f:
-        for i, seg in enumerate(segments, start=1):
-            start = format_timestamp(seg.start)
-            end = format_timestamp(seg.end)
-            text = seg.text.strip()
+        for i, line_words in enumerate(lines, start=1):
+            start = format_timestamp(line_words[0].start)
+            end = format_timestamp(line_words[-1].end)
+            text = "".join(w.word for w in line_words).strip()
             f.write(f"{i}\n{start} --> {end}\n{text}\n\n")
+    return len(lines)
 
 
-def process_file(idx: int, total: int, model, file_path: Path, out_dir: Path, lang: str | None, tmp_dir: Path):
+def process_file(idx: int, total: int, model, file_path: Path, out_dir: Path, lang: str | None,
+                  tmp_dir: Path, max_words: int, max_gap: float):
     print(f"\n[{idx}/{total}] {file_path.name}")
     start_time = time.time()
 
@@ -118,11 +158,12 @@ def process_file(idx: int, total: int, model, file_path: Path, out_dir: Path, la
         segments_gen, info = model.transcribe(
             str(audio_path),
             language=lang,
-            vad_filter=True,  # buang bagian yang tidak ada suara, hasil lebih rapi
+            vad_filter=True,      # buang bagian yang tidak ada suara, hasil lebih rapi
+            word_timestamps=True,  # WAJIB True: ini kunci timing presisi per-kata
         )
 
         total_duration = getattr(info, "duration", None)
-        segments = []
+        all_words = []
         # Progress bar untuk video ini. leave=True -> bar ini TETAP tampil setelah
         # selesai (jadi kelihatan riwayat tiap video + berapa lama prosesnya),
         # baru video berikutnya dapat bar baru di baris baru.
@@ -131,22 +172,23 @@ def process_file(idx: int, total: int, model, file_path: Path, out_dir: Path, la
                   bar_format="{l_bar}{bar}| {n:.1f}/{total_fmt} detik [{elapsed}]") as pbar:
             last_end = 0.0
             for seg in segments_gen:
-                segments.append(seg)
+                if seg.words:
+                    all_words.extend(seg.words)
                 if total_duration:
                     pbar.update(min(seg.end, total_duration) - last_end)
                     last_end = min(seg.end, total_duration)
                 else:
                     pbar.update(0)
 
-        if not segments:
+        if not all_words:
             print(f"  ⚠ Tidak ada ucapan terdeteksi, dilewati.")
             return
 
         srt_path = out_dir / (file_path.stem + ".srt")
-        write_srt(segments, srt_path)
+        n_lines = write_srt(all_words, srt_path, max_words, max_gap)
         detected_lang = getattr(info, "language", lang or "?")
         elapsed = time.time() - start_time
-        print(f"  ✓ Selesai dalam {elapsed:.1f} detik ({len(segments)} baris, bahasa: {detected_lang}) → {srt_path.name}")
+        print(f"  ✓ Selesai dalam {elapsed:.1f} detik ({n_lines} baris, bahasa: {detected_lang}) → {srt_path.name}")
     finally:
         if cleanup and audio_path.exists():
             audio_path.unlink()
@@ -160,6 +202,8 @@ def main():
     parser.add_argument("--lang", default="id", help="Kode bahasa, misal id/en. Kosongkan untuk auto-detect (--lang auto)")
     parser.add_argument("--out", default=None, help="Folder output untuk file .srt (default: sama dengan input)")
     parser.add_argument("--device", default="cpu", choices=["cpu", "cuda"], help="Device untuk inference (default: cpu)")
+    parser.add_argument("--max-words", type=int, default=8, help="Maksimal kata per baris subtitle (default: 8)")
+    parser.add_argument("--max-gap", type=float, default=0.5, help="Jeda maksimal antar kata (detik) sebelum ganti baris (default: 0.5)")
     args = parser.parse_args()
 
     lang = None if args.lang.lower() == "auto" else args.lang
@@ -201,7 +245,7 @@ def main():
         success, failed = 0, 0
         for i, f in enumerate(files, start=1):
             try:
-                process_file(i, len(files), model, f, out_dir, lang, tmp_dir)
+                process_file(i, len(files), model, f, out_dir, lang, tmp_dir, args.max_words, args.max_gap)
                 success += 1
             except Exception as e:
                 print(f"  ✗ Gagal memproses {f.name}: {e}")

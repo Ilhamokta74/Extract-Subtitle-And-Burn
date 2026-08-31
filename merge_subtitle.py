@@ -29,6 +29,8 @@ CARA PAKAI
 OPSI
 ----
   --out         Nama/lokasi folder output (default: "hasil")
+  --margin-v    Jarak subtitle dari bawah frame dalam pixel (default: 250).
+                Makin besar angkanya, makin naik posisi subtitle-nya.
   --style       Custom style subtitle ala ffmpeg/ASS, contoh:
                 "FontSize=24,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000"
   --font        Nama font untuk subtitle (default: sistem, contoh: "Arial")
@@ -39,6 +41,7 @@ OPSI
 CONTOH
 ------
   python merge_subtitle.py ./videos
+  python merge_subtitle.py ./videos --margin-v 350
   python merge_subtitle.py ./videos --out hasil_final --crf 20
   python merge_subtitle.py ./videos --style "FontSize=28,PrimaryColour=&H0000FFFF"
 """
@@ -80,16 +83,15 @@ def escape_srt_path(path: Path) -> str:
 
 
 def burn_subtitle(video_path: Path, srt_path: Path, output_path: Path,
-                   crf: int, font: str | None, style: str | None):
+                   crf: int, font: str | None, margin_v: int, style: str | None):
     subtitle_filter = f"subtitles='{escape_srt_path(srt_path)}'"
 
-    force_style_parts = []
+    force_style_parts = [f"MarginV={margin_v}"]
     if font:
         force_style_parts.append(f"FontName={font}")
     if style:
         force_style_parts.append(style)
-    if force_style_parts:
-        subtitle_filter += f":force_style='{','.join(force_style_parts)}'"
+    subtitle_filter += f":force_style='{','.join(force_style_parts)}'"
 
     duration = get_duration_seconds(video_path)
 
@@ -127,6 +129,7 @@ def main():
     parser = argparse.ArgumentParser(description="Merge (burn-in) video dengan subtitle .srt pakai ffmpeg.")
     parser.add_argument("input", help="Folder berisi video + file .srt dengan nama yang sama")
     parser.add_argument("--out", default="hasil", help="Folder output (default: 'hasil')")
+    parser.add_argument("--margin-v", type=int, default=50, help="Jarak subtitle dari bawah frame dalam pixel (default: 250, makin besar makin naik)")
     parser.add_argument("--style", default=None,
                          help="Custom force_style ffmpeg/ASS, misal 'FontSize=24,PrimaryColour=&H00FFFFFF'")
     parser.add_argument("--font", default=None, help="Nama font untuk subtitle, misal 'Arial'")
@@ -181,7 +184,7 @@ def main():
 
         start_time = time.time()
         try:
-            burn_subtitle(video_path, srt_path, output_path, args.crf, args.font, args.style)
+            burn_subtitle(video_path, srt_path, output_path, args.crf, args.font, args.margin_v, args.style)
             elapsed = time.time() - start_time
             print(f"  ✓ Selesai dalam {elapsed:.1f} detik → {output_path.name}")
             success += 1

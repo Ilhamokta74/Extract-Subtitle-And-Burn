@@ -69,11 +69,18 @@ hasil/
 ```
 
 Opsi yang tersedia:
+- `--font-size 30` — ukuran font subtitle (default sudah lebih besar dari bawaan ffmpeg)
+- `--margin-v 250` — jarak subtitle dari bawah frame dalam pixel. **Makin besar angkanya, makin naik posisinya.** Kalau masih kerasa kebawah, naikkan lagi ke 300-350.
 - `--out namafolder` — ganti nama folder output (default: `hasil`)
 - `--crf 18` — kualitas video (makin kecil makin bagus, default 18)
 - `--font "Arial"` — ganti font subtitle
-- `--style "FontSize=24,PrimaryColour=&H00FFFFFF"` — custom tampilan subtitle
+- `--style "PrimaryColour=&H00FFFFFF"` — custom tambahan (warna teks, dll)
 - `--skip-existing` — lewati video yang sudah pernah di-merge sebelumnya
+
+Contoh naikin posisi & perbesar subtitle:
+```bash
+python merge_subtitle.py videos/ --font-size 36 --margin-v 300
+```
 
 Video dan `.srt` dicocokkan berdasarkan **nama file yang sama**, jadi
 pastikan `generate_srt.py` dijalankan tanpa `--out` (biar `.srt`-nya ada
@@ -93,3 +100,21 @@ di folder yang sama dengan videonya).
   untuk 50 video sekaligus.
 - File `.srt` yang dihasilkan bisa langsung dipakai di editor video
   (CapCut, Premiere, DaVinci Resolve, dll) atau di-burn ke video pakai ffmpeg.
+
+## Kalau timing subtitle masih meleset
+
+Script ini sudah pakai timestamp **per-kata** (bukan per-kalimat) supaya
+subtitle nempel presisi ke suara asli. Kalau masih kurang pas, coba atur:
+
+- `--max-gap 0.3` — turunkan dari default 0.5 detik. Ini bikin subtitle lebih
+  cepat "putus" ke baris baru begitu ada jeda diam, jadi gak nunggu lama pas
+  karakter belum ngomong lagi.
+- `--max-words 5` — turunkan dari default 8. Baris subtitle jadi lebih pendek
+  dan lebih sering update, ngikutin ritme bicara lebih ketat.
+- `--model medium` — model lebih besar biasanya lebih akurat nebak batas
+  kata, terutama untuk audio yang agak berisik atau dialog cepat.
+
+Contoh kombinasi buat subtitle super ketat ke suara:
+```bash
+python generate_srt.py videos/ --lang id --max-words 4 --max-gap 0.25 --model medium
+```
