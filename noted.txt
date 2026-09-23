@@ -1,0 +1,5 @@
+Extract Subtitle
+python generate_srt.py videos/ --lang id
+
+Burn Subtitle
+python merge_subtitle.py videos/

@@ -215,9 +215,9 @@ def main():
     parser.add_argument("--lang", default="id", help="Kode bahasa, misal id/en. Kosongkan untuk auto-detect (--lang auto)")
     parser.add_argument("--out", default=None, help="Folder output untuk file .srt (default: sama dengan input)")
     parser.add_argument("--device", default="cpu", choices=["cpu", "cuda"], help="Device untuk inference (default: cpu)")
-    parser.add_argument("--max-words", type=int, default=8, help="Maksimal kata per baris subtitle (default: 8)")
-    parser.add_argument("--max-gap", type=float, default=0.5, help="Jeda maksimal antar kata (detik) sebelum ganti baris (default: 0.5)")
-    parser.add_argument("--words-per-line", type=int, default=5, help="Maksimal kata per baris tampilan sebelum wrap ke baris baru (default: 4)")
+    parser.add_argument("--max-words", type=int, default=12, help="Maksimal kata per baris subtitle (default: 8)")
+    parser.add_argument("--max-gap", type=float, default=0.4, help="Jeda maksimal antar kata (detik) sebelum ganti baris (default: 0.5)")
+    parser.add_argument("--words-per-line", type=int, default=4, help="Maksimal kata per baris tampilan sebelum wrap ke baris baru (default: 4)")
     args = parser.parse_args()
 
     lang = None if args.lang.lower() == "auto" else args.lang
