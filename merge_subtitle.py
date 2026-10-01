@@ -34,6 +34,8 @@ OPSI
   --style       Custom style subtitle ala ffmpeg/ASS, contoh:
                 "PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000"
   --font        Nama font untuk subtitle (default: sistem, contoh: "Arial")
+  --font-size-portrait   Ukuran font untuk video portrait (default: 10)
+  --font-size-landscape  Ukuran font untuk video landscape (default: 14)
   --crf         Kualitas video output, makin kecil makin bagus & besar filenya
                 (default: 18, range wajar 16-23)
   --skip-existing  Lewati video yang hasilnya sudah ada di folder output
@@ -47,6 +49,7 @@ CONTOH
 """
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -57,8 +60,10 @@ from tqdm import tqdm
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}
 
-# Ukuran font subtitle (hardcode). Mau lebih besar/kecil? Ubah angka ini saja.
-FONT_SIZE = 12
+# Ukuran font subtitle default (bisa di-override lewat --font-size-portrait / --font-size-landscape).
+# Dipilih otomatis berdasarkan orientasi video.
+FONT_SIZE_PORTRAIT = 11
+FONT_SIZE_LANDSCAPE = 14
 
 TIME_RE = re.compile(r"out_time_ms=(\d+)")
 DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+)\.(\d+)")
@@ -77,6 +82,33 @@ def get_duration_seconds(video_path: Path) -> float | None:
         return None
 
 
+def is_portrait(video_path: Path) -> bool:
+    """Deteksi orientasi video. Memperhitungkan metadata rotasi (umum di video dari HP).
+    Video persegi (lebar == tinggi) dianggap landscape."""
+    cmd = [
+        "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=width,height:stream_tags=rotate:stream_side_data=rotation",
+        "-of", "json", str(video_path),
+    ]
+    try:
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        stream = json.loads(result.stdout.decode())["streams"][0]
+        width, height = int(stream["width"]), int(stream["height"])
+
+        rotation = 0
+        if "rotate" in stream.get("tags", {}):
+            rotation = int(float(stream["tags"]["rotate"]))
+        for sd in stream.get("side_data_list", []):
+            if "rotation" in sd:
+                rotation = int(float(sd["rotation"]))
+
+        if abs(rotation) % 180 == 90:
+            width, height = height, width
+        return height > width
+    except Exception:
+        return False  # gagal deteksi -> anggap landscape
+
+
 def escape_srt_path(path: Path) -> str:
     """ffmpeg subtitles filter butuh path di-escape khusus (terutama di Windows/karakter spesial)."""
     p = str(path.resolve())
@@ -86,10 +118,15 @@ def escape_srt_path(path: Path) -> str:
 
 
 def burn_subtitle(video_path: Path, srt_path: Path, output_path: Path,
-                   crf: int, font: str | None, margin_v: int, style: str | None):
+                   crf: int, font: str | None, margin_v: int, style: str | None,
+                   font_size_portrait: int, font_size_landscape: int):
+    portrait = is_portrait(video_path)
+    font_size = font_size_portrait if portrait else font_size_landscape
+    print(f"  orientasi: {'portrait' if portrait else 'landscape'} -> FontSize={font_size}")
+
     subtitle_filter = f"subtitles='{escape_srt_path(srt_path)}'"
 
-    force_style_parts = [f"FontSize={FONT_SIZE}", f"MarginV={margin_v}"]
+    force_style_parts = [f"FontSize={font_size}", f"MarginV={margin_v}"]
     if font:
         force_style_parts.append(f"FontName={font}")
     if style:
@@ -136,6 +173,10 @@ def main():
     parser.add_argument("--style", default=None,
                          help="Custom force_style ffmpeg/ASS, misal 'FontSize=24,PrimaryColour=&H00FFFFFF'")
     parser.add_argument("--font", default=None, help="Nama font untuk subtitle, misal 'Arial'")
+    parser.add_argument("--font-size-portrait", type=int, default=FONT_SIZE_PORTRAIT,
+                         help=f"Ukuran font untuk video portrait (default: {FONT_SIZE_PORTRAIT})")
+    parser.add_argument("--font-size-landscape", type=int, default=FONT_SIZE_LANDSCAPE,
+                         help=f"Ukuran font untuk video landscape (default: {FONT_SIZE_LANDSCAPE})")
     parser.add_argument("--crf", type=int, default=18, help="Kualitas video output (default: 18, lebih kecil = lebih bagus)")
     parser.add_argument("--skip-existing", action="store_true", help="Lewati video yang hasilnya sudah ada di folder output")
     args = parser.parse_args()
@@ -187,7 +228,8 @@ def main():
 
         start_time = time.time()
         try:
-            burn_subtitle(video_path, srt_path, output_path, args.crf, args.font, args.margin_v, args.style)
+            burn_subtitle(video_path, srt_path, output_path, args.crf, args.font, args.margin_v, args.style,
+                          args.font_size_portrait, args.font_size_landscape)
             elapsed = time.time() - start_time
             print(f"  ✓ Selesai dalam {elapsed:.1f} detik → {output_path.name}")
             success += 1
